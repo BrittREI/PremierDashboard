@@ -208,6 +208,20 @@ export const DEAL_PIPELINE_IDS = [
   PIPELINES.archive2025.id,
 ] as const;
 
+// "Closed Won" stage IDs per pipeline (archive deals have status "open" but sit in Closed Won stage)
+export const CLOSED_WON_STAGE_IDS: Record<string, string> = {
+  [PIPELINES.disposition.id]: "3e83fed8-a5cb-4b27-b1f9-4277cc7642ef",
+  [PIPELINES.archive2024.id]: "6a367f1a-4ff7-428f-be3d-2df51570b022",
+  [PIPELINES.archive2025.id]: "095c237a-dce9-4327-9cc4-6132fad13eb6",
+};
+
+/** Check if an opportunity is closed won (handles archive deals where status is "open" but stage is Closed Won) */
+export function isClosedWon(opp: Opportunity): boolean {
+  if (opp.status === "won") return true;
+  const wonStageId = CLOSED_WON_STAGE_IDS[opp.pipelineId];
+  return wonStageId != null && opp.pipelineStageId === wonStageId;
+}
+
 // Custom field IDs for deal financials (on Disposition/Archive opportunities)
 export const CUSTOM_FIELDS = {
   purchasePrice: "yy1zQAy8Exipwv8esZbm",
@@ -234,19 +248,21 @@ export function getLeadChannel(item: {
   source?: string | null;
   contact?: { tags?: string[] } | null;
   tags?: string[];
-}): "DIY" | "REMail" | "PPL" | "Other" {
+}): "DIY" | "REMail" | "PPL" | "ReadyMode" | "Other" {
   const src = (item.source ?? "").toLowerCase();
   const tags = (item.contact?.tags ?? item.tags ?? []).map((t) =>
     t.toLowerCase()
   );
 
   // Check source field first (most reliable)
+  if (src.includes("readymode")) return "ReadyMode";
   if (src.includes("cold calling") || src.includes("diy")) return "DIY";
   if (src.includes("organic") || src.includes("website")) return "DIY";
   if (src.includes("remail") || src.includes("direct mailer")) return "REMail";
   if (src.includes("ppl") || src.includes("red panda")) return "PPL";
 
   // Fall back to tags
+  if (tags.some((t) => t.includes("readymode"))) return "ReadyMode";
   if (tags.some((t) => t.includes("diy") || t === "website" || t === "organic"))
     return "DIY";
   if (tags.some((t) => t === "remail" || t === "dm force")) return "REMail";
@@ -256,15 +272,8 @@ export function getLeadChannel(item: {
   return "Other";
 }
 
-/** Extract the assignment fee from custom fields, falling back to monetaryValue */
+/** Revenue/profit pulled from the opportunity "value" field (monetaryValue) */
 export function getDealRevenue(opp: Opportunity): number {
-  const feeField = opp.customFields?.find(
-    (f) => f.id === CUSTOM_FIELDS.assignmentFee
-  );
-  if (feeField) {
-    const val = feeField.fieldValueNumber ?? parseFloat(feeField.fieldValueString ?? "");
-    if (val && !isNaN(val) && val > 0) return val;
-  }
   return opp.monetaryValue ?? 0;
 }
 

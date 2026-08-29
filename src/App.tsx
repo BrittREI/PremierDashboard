@@ -4,6 +4,8 @@ import { AuthGate } from "@/components/AuthGate";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { TeamDashboard } from "@/pages/TeamDashboard";
 import { CeoDashboard } from "@/pages/CeoDashboard";
+import { ZipHeatmap } from "@/pages/ZipHeatmap";
+import { ColdCalling } from "@/pages/ColdCalling";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,6 +25,8 @@ export default function App() {
             <Route element={<DashboardLayout />}>
               <Route index element={<TeamDashboard />} />
               <Route path="ceo" element={<CeoDashboard />} />
+              <Route path="zip" element={<ZipHeatmap />} />
+              <Route path="cold-calling" element={<ColdCalling />} />
             </Route>
           </Routes>
         </BrowserRouter>

@@ -1,10 +1,12 @@
 import { NavLink } from "react-router-dom";
-import { Users, Lock } from "lucide-react";
+import { Users, Lock, MapPin, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { to: "/", label: "Team Dashboard", icon: Users },
   { to: "/ceo", label: "CEO Dashboard", icon: Lock },
+  { to: "/zip", label: "Zip Code Heat Map", icon: MapPin },
+  { to: "/cold-calling", label: "Cold Calling", icon: Phone },
 ];
 
 export function Sidebar() {

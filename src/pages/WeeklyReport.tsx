@@ -104,7 +104,7 @@ export function WeeklyReport() {
   // --- Lead source breakdown for new leads ---
   const sourceBreakdown = useMemo(() => {
     const allNew = [...newLeadMgmt, ...newAcquisitions, ...newDisposition];
-    const counts = { DIY: 0, REMail: 0, PPL: 0, Other: 0 };
+    const counts = { DIY: 0, REMail: 0, PPL: 0, ReadyMode: 0, Other: 0 };
     for (const opp of allNew) {
       const channel = getLeadChannel(opp);
       counts[channel]++;
@@ -116,6 +116,7 @@ export function WeeklyReport() {
     sourceBreakdown.DIY +
     sourceBreakdown.REMail +
     sourceBreakdown.PPL +
+    sourceBreakdown.ReadyMode +
     sourceBreakdown.Other;
 
   // --- Pipeline stage snapshots ---
@@ -261,7 +262,7 @@ export function WeeklyReport() {
       </div>
 
       {/* New Leads Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
         <StatCard
           title="New Leads (7d)"
           value={totalNewLeads}
@@ -269,9 +270,15 @@ export function WeeklyReport() {
           icon={<Calendar className="w-5 h-5" />}
         />
         <StatCard
-          title="DIY / Cold Calling"
+          title="DIY"
           value={sourceBreakdown.DIY}
           subtitle={`${totalNewLeads > 0 ? Math.round((sourceBreakdown.DIY / totalNewLeads) * 100) : 0}% of new`}
+          icon={<Phone className="w-5 h-5" />}
+        />
+        <StatCard
+          title="ReadyMode"
+          value={sourceBreakdown.ReadyMode}
+          subtitle={`${totalNewLeads > 0 ? Math.round((sourceBreakdown.ReadyMode / totalNewLeads) * 100) : 0}% of new`}
           icon={<Phone className="w-5 h-5" />}
         />
         <StatCard
@@ -624,6 +631,7 @@ function ChannelBadge({ channel }: { channel: string }) {
     DIY: "bg-blue-100 text-blue-700",
     REMail: "bg-amber-100 text-amber-700",
     PPL: "bg-purple-100 text-purple-700",
+    ReadyMode: "bg-orange-100 text-orange-700",
     Other: "bg-slate-100 text-slate-600",
   };
   return (
