@@ -16,10 +16,11 @@ import {
   Clock,
   Users,
   Zap,
+  List,
 } from "lucide-react";
 import { StatCard } from "@/components/StatCard";
 import { useAllOpportunities, usePipelines } from "@/hooks/useGhlData";
-import { formatCurrency, formatPercent } from "@/lib/utils";
+import { formatCurrency, formatPercent, isInMonth } from "@/lib/utils";
 import {
   buildStageMap,
   getDealRevenue,
@@ -35,6 +36,7 @@ import {
   clearReadymodeData,
   type ReadymodeData,
   type ReadymodeMetrics,
+  type ListMetrics,
 } from "@/lib/readymode-parser";
 
 type ExpandedCard = "leads" | "offers" | "contracts" | "closed" | null;
@@ -73,10 +75,6 @@ function getWeekRange(offset: number) {
   return { start: monday, end: sunday };
 }
 
-function isInMonth(dateStr: string, start: Date, end: Date): boolean {
-  const d = new Date(dateStr);
-  return d >= start && d < end;
-}
 
 function isInRange(dateStr: string, start: Date, end: Date): boolean {
   const d = new Date(dateStr);
@@ -132,7 +130,10 @@ function ReadymodeUpload({
       reader.onload = (e) => {
         const text = e.target?.result as string;
         const records = parseReadymodeCSV(text);
-        if (records.length === 0) return;
+        if (records.length === 0) {
+          alert("No call records found in this CSV. Make sure it's a Readymode call log export.");
+          return;
+        }
 
         const dates = records.map((r) => r.logTime.getTime());
         const data: ReadymodeData = {
@@ -224,7 +225,10 @@ function ReadymodeSection({
       reader.onload = (e) => {
         const text = e.target?.result as string;
         const records = parseReadymodeCSV(text);
-        if (records.length === 0) return;
+        if (records.length === 0) {
+          alert("No call records found in this CSV. Make sure it's a Readymode call log export.");
+          return;
+        }
         const dates = records.map((r) => r.logTime.getTime());
         const newData: ReadymodeData = {
           records,
@@ -501,6 +505,137 @@ function ReadymodeSection({
           </div>
         </div>
       )}
+
+      {/* List Breakdown */}
+      {metrics.byList.length > 0 && (
+        <ListBreakdown lists={metrics.byList} totalDials={metrics.totalDials} />
+      )}
+
+      {metrics.byList.length === 0 && (
+        <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-6 text-center">
+          <List className="w-6 h-6 text-slate-400 mx-auto mb-2" />
+          <p className="text-sm font-medium text-slate-600">
+            List Breakdown
+          </p>
+          <p className="text-xs text-slate-400 mt-1">
+            Add a "List" or "Campaign" column to your Readymode export to see
+            performance by distress list
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ListBreakdown({
+  lists,
+  totalDials,
+}: {
+  lists: ListMetrics[];
+  totalDials: number;
+}) {
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="p-5 border-b border-slate-100 flex items-center gap-2">
+        <List className="w-4 h-4 text-slate-400" />
+        <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+          List Breakdown
+        </h3>
+        <span className="ml-auto text-xs text-slate-400">
+          {lists.length} {lists.length === 1 ? "list" : "lists"}
+        </span>
+      </div>
+
+      {/* Visual share bars */}
+      <div className="p-5 space-y-3 border-b border-slate-100">
+        {lists.map((list) => {
+          const pct = totalDials > 0 ? (list.dials / totalDials) * 100 : 0;
+          return (
+            <div key={list.name} className="flex items-center gap-3">
+              <span className="text-sm font-medium text-slate-700 w-48 truncate">
+                {list.name}
+              </span>
+              <div className="flex-1 bg-slate-100 rounded-full h-3 overflow-hidden">
+                <div
+                  className="bg-orange-500 h-full rounded-full transition-all"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className="text-sm font-semibold text-slate-900 w-16 text-right">
+                {list.dials.toLocaleString()}
+              </span>
+              <span className="text-xs text-slate-400 w-12 text-right">
+                {pct.toFixed(0)}%
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Detailed table */}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50">
+            <tr className="text-slate-500 text-left">
+              <th className="px-5 py-3 font-medium">List</th>
+              <th className="px-4 py-3 font-medium text-right">Dials</th>
+              <th className="px-4 py-3 font-medium text-right">Connects</th>
+              <th className="px-4 py-3 font-medium text-right">Connect %</th>
+              <th className="px-4 py-3 font-medium text-right">Leads</th>
+              <th className="px-4 py-3 font-medium text-right">Lead %</th>
+              <th className="px-4 py-3 font-medium text-right">Talk Time</th>
+              <th className="px-4 py-3 font-medium text-right">Dials/Lead</th>
+              <th className="px-4 py-3 font-medium">Top Disposition</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lists.map((list) => (
+              <tr
+                key={list.name}
+                className="border-t border-slate-100 hover:bg-slate-50"
+              >
+                <td className="px-5 py-3 font-medium text-slate-900 max-w-[200px] truncate">
+                  {list.name}
+                </td>
+                <td className="px-4 py-3 text-right text-slate-700">
+                  {list.dials.toLocaleString()}
+                </td>
+                <td className="px-4 py-3 text-right text-slate-700">
+                  {list.connects.toLocaleString()}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <span
+                    className={
+                      list.connectRate >= 35
+                        ? "text-emerald-600 font-medium"
+                        : list.connectRate >= 25
+                        ? "text-amber-600 font-medium"
+                        : "text-red-500 font-medium"
+                    }
+                  >
+                    {formatPercent(list.connectRate)}
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-right font-medium text-blue-600">
+                  {list.leads}
+                </td>
+                <td className="px-4 py-3 text-right text-slate-600">
+                  {list.connects > 0 ? formatPercent(list.leadRate) : "—"}
+                </td>
+                <td className="px-4 py-3 text-right text-slate-600">
+                  {list.totalTalkTimeMin}m
+                </td>
+                <td className="px-4 py-3 text-right text-slate-600">
+                  {list.dialsPerLead > 0 ? list.dialsPerLead : "—"}
+                </td>
+                <td className="px-4 py-3 text-slate-600 max-w-[140px] truncate">
+                  {list.topDisposition || "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

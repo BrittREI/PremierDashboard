@@ -12,7 +12,7 @@ export interface CallRecord {
   zipCode: string;
   state: string;
   talkTimeSeconds: number;
-  callSource: string;
+  listName: string;
 }
 
 export interface ReadymodeData {
@@ -43,6 +43,19 @@ export interface DailyMetrics {
   connectRate: number;
 }
 
+export interface ListMetrics {
+  name: string;
+  dials: number;
+  connects: number;
+  connectRate: number;
+  leads: number;
+  leadRate: number;
+  totalTalkTimeMin: number;
+  avgTalkTimeSec: number;
+  dialsPerLead: number;
+  topDisposition: string;
+}
+
 export interface ReadymodeMetrics {
   totalDials: number;
   connects: number;
@@ -55,6 +68,7 @@ export interface ReadymodeMetrics {
   dispositions: Array<{ type: string; count: number; pct: number }>;
   byAgent: AgentMetrics[];
   byDay: DailyMetrics[];
+  byList: ListMetrics[];
   callingDays: number;
   dialsPerDay: number;
   dialsPerHour: number;
@@ -131,42 +145,129 @@ function computeTalkTime(recStart: string, recEnd: string): number {
   return diff > 0 && diff < 3600 ? diff : 0;
 }
 
+type ColumnMap = Record<string, number>;
+
+const HEADER_ALIASES: Record<string, string[]> = {
+  id: ["call log id", "calllogid", "id"],
+  agent: ["agent name", "agent", "agentname"],
+  logTime: ["log time", "logtime"],
+  phone: ["phone", "ph#1"],
+  logType: ["log type", "logtype", "disposition"],
+  abbreviation: ["abbreviation", "abbrev"],
+  sentTo: ["sent to", "sentto"],
+  callNotes: ["call notes", "callnotes", "notes"],
+  recStart: ["recording start", "recordingstart"],
+  recEnd: ["recording end", "recordingend"],
+  firstName: ["first name", "firstname"],
+  lastName: ["last name", "lastname"],
+  city: ["city"],
+  address: ["address"],
+  zipCode: ["zip code", "zipcode", "zip"],
+  state: ["state"],
+  list: ["list", "list name", "listname", "campaign", "campaign name"],
+};
+
+function buildColumnMap(headerFields: string[]): ColumnMap {
+  const normalized = headerFields.map((h) => h.trim().toLowerCase());
+  const map: ColumnMap = {};
+  for (const [key, aliases] of Object.entries(HEADER_ALIASES)) {
+    for (const alias of aliases) {
+      const idx = normalized.indexOf(alias);
+      if (idx !== -1) {
+        map[key] = idx;
+        break;
+      }
+    }
+  }
+  return map;
+}
+
+function col(fields: string[], map: ColumnMap, key: string): string {
+  const idx = map[key];
+  if (idx === undefined || idx >= fields.length) return "";
+  return fields[idx].trim();
+}
+
 export function parseReadymodeCSV(csvText: string): CallRecord[] {
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim());
   if (lines.length < 2) return [];
 
+  const headerFields = parseCSVRow(lines[0]);
+  const map = buildColumnMap(headerFields);
+
+  if (map.agent === undefined || map.logTime === undefined || map.logType === undefined) {
+    return [];
+  }
+
   const records: CallRecord[] = [];
   for (let i = 1; i < lines.length; i++) {
     const fields = parseCSVRow(lines[i]);
-    if (fields.length < 33) continue;
+    if (fields.length < 5) continue;
 
-    const agent = fields[1].trim();
-    const logTimeStr = fields[2].trim();
-    const logType = fields[5].trim();
+    const agent = col(fields, map, "agent");
+    const logTimeStr = col(fields, map, "logTime");
+    const logType = col(fields, map, "logType");
 
     if (!agent || !logTimeStr || !logType) continue;
     const logTime = parseDatetime(logTimeStr);
     if (!logTime) continue;
 
     records.push({
-      id: parseInt(fields[0], 10) || i,
+      id: parseInt(col(fields, map, "id"), 10) || i,
       agent,
       logTime,
-      phone: fields[4].trim(),
+      phone: col(fields, map, "phone"),
       logType,
-      abbreviation: fields[6].trim(),
-      firstName: fields[11].trim(),
-      lastName: fields[12].trim(),
-      city: fields[13].trim(),
-      address: fields[14].trim(),
-      zipCode: fields[15].trim(),
-      state: fields[16].trim(),
-      talkTimeSeconds: computeTalkTime(fields[9], fields[10]),
-      callSource: fields[33]?.trim() ?? "",
+      abbreviation: col(fields, map, "abbreviation"),
+      firstName: col(fields, map, "firstName"),
+      lastName: col(fields, map, "lastName"),
+      city: col(fields, map, "city"),
+      address: col(fields, map, "address"),
+      zipCode: col(fields, map, "zipCode"),
+      state: col(fields, map, "state"),
+      talkTimeSeconds: computeTalkTime(
+        col(fields, map, "recStart"),
+        col(fields, map, "recEnd")
+      ),
+      listName: col(fields, map, "list"),
     });
   }
 
   return records;
+}
+
+function computeGroupMetrics(
+  recs: CallRecord[]
+): Omit<ListMetrics, "name"> {
+  const connectRecs = recs.filter((r) => isConnect(r.logType));
+  const leadRecs = recs.filter((r) => isLead(r.logType));
+  const talkSec = connectRecs.reduce((s, r) => s + r.talkTimeSeconds, 0);
+
+  const dispCounts: Record<string, number> = {};
+  for (const r of recs) {
+    const t = r.logType.trim();
+    if (t) dispCounts[t] = (dispCounts[t] || 0) + 1;
+  }
+  const topDisposition =
+    Object.entries(dispCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+
+  return {
+    dials: recs.length,
+    connects: connectRecs.length,
+    connectRate:
+      recs.length > 0 ? (connectRecs.length / recs.length) * 100 : 0,
+    leads: leadRecs.length,
+    leadRate:
+      connectRecs.length > 0
+        ? (leadRecs.length / connectRecs.length) * 100
+        : 0,
+    totalTalkTimeMin: Math.round(talkSec / 60),
+    avgTalkTimeSec:
+      connectRecs.length > 0 ? Math.round(talkSec / connectRecs.length) : 0,
+    dialsPerLead:
+      leadRecs.length > 0 ? Math.round(recs.length / leadRecs.length) : 0,
+    topDisposition,
+  };
 }
 
 export function computeMetrics(records: CallRecord[]): ReadymodeMetrics {
@@ -183,6 +284,7 @@ export function computeMetrics(records: CallRecord[]): ReadymodeMetrics {
       dispositions: [],
       byAgent: [],
       byDay: [],
+      byList: [],
       callingDays: 0,
       dialsPerDay: 0,
       dialsPerHour: 0,
@@ -279,9 +381,21 @@ export function computeMetrics(records: CallRecord[]): ReadymodeMetrics {
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 
+  // By list
+  const listMap = new Map<string, CallRecord[]>();
+  for (const r of records) {
+    const key = r.listName || "";
+    if (!key) continue;
+    const existing = listMap.get(key) ?? [];
+    existing.push(r);
+    listMap.set(key, existing);
+  }
+  const byList: ListMetrics[] = Array.from(listMap.entries())
+    .map(([name, recs]) => ({ name, ...computeGroupMetrics(recs) }))
+    .sort((a, b) => b.dials - a.dials);
+
   const callingDays = byDay.length;
 
-  // Estimate dials per hour from total talk time + non-connect time
   const firstCall = records.reduce(
     (min, r) => (r.logTime < min ? r.logTime : min),
     records[0].logTime
@@ -307,6 +421,7 @@ export function computeMetrics(records: CallRecord[]): ReadymodeMetrics {
     dispositions,
     byAgent,
     byDay,
+    byList,
     callingDays,
     dialsPerDay: callingDays > 0 ? Math.round(totalDials / callingDays) : 0,
     dialsPerHour,

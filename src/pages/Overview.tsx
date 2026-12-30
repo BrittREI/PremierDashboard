@@ -16,7 +16,7 @@ import {
 import { StatCard } from "@/components/StatCard";
 import { useAllOpportunities } from "@/hooks/useGhlData";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { USERS, getDealRevenue } from "@/types/ghl";
+import { USERS, getDealRevenue, isClosedWon } from "@/types/ghl";
 
 const QUICK_LINKS = [
   { to: "/ceo", label: "CEO Dashboard", icon: LayoutDashboard, color: "bg-slate-50 text-slate-700" },
@@ -34,12 +34,7 @@ export function Overview() {
     useAllOpportunities();
 
   const stats = useMemo(() => {
-    // Closed Won stage IDs across disposition + archive pipelines
-    const closedWon = allDeals.filter(
-      (d) => d.status === "won" || d.pipelineStageId === "3e83fed8-a5cb-4b27-b1f9-4277cc7642ef" ||
-        d.pipelineStageId === "6a367f1a-4ff7-428f-be3d-2df51570b022" || // archive 2024
-        d.pipelineStageId === "095c237a-dce9-4327-9cc4-6132fad13eb6"    // archive 2025
-    );
+    const closedWon = allDeals.filter((d) => isClosedWon(d));
     const revenue = closedWon.reduce((s, d) => s + getDealRevenue(d), 0);
     const pipelineValue = allDeals
       .filter(

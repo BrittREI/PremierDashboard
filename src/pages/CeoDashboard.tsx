@@ -8,14 +8,21 @@ import {
   XCircle,
   ChevronLeft,
   ChevronRight,
+  BookOpen,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { StatCard } from "@/components/StatCard";
 import { StackedBarChart } from "@/components/charts/StackedBarChart";
 import { useAllOpportunities, usePipelines } from "@/hooks/useGhlData";
-import { formatCurrency, formatPercent } from "@/lib/utils";
+import { usePnlData, usePnlRange } from "@/hooks/usePnlData";
+import { formatCurrency, formatPercent, isInMonth } from "@/lib/utils";
 import {
   buildStageMap,
+  getCloseDate,
   getDealRevenue,
+  isClosedWon,
   USERS as USER_MAP,
   type Opportunity,
 } from "@/types/ghl";
@@ -42,10 +49,6 @@ function storageKey(monthOffset: number, field: string): string {
   return `ppp-ceo-${key}-${field}`;
 }
 
-function isInMonth(dateStr: string, start: Date, end: Date): boolean {
-  const d = new Date(dateStr);
-  return d >= start && d < end;
-}
 
 function useCeoInput(monthOffset: number, field: string) {
   const key = storageKey(monthOffset, field);
@@ -65,11 +68,28 @@ function useCeoInput(monthOffset: number, field: string) {
   return [value, setValue] as const;
 }
 
+const TEAM_PATTERNS = /contractor|virtual assistant/i;
+
+function getExpensesFromPnl(data: { totalExpenses: number; accounts: Array<{ name: string; total: number; isExpense: boolean }> } | undefined) {
+  if (!data) return { total: 0, team: 0, operating: 0 };
+  const expenseAccounts = data.accounts.filter((a) => a.isExpense);
+  const team = Math.round(
+    expenseAccounts
+      .filter((a) => TEAM_PATTERNS.test(a.name))
+      .reduce((sum, a) => sum + a.total, 0) * 100
+  ) / 100;
+  const operating = Math.round((data.totalExpenses - team) * 100) / 100;
+  return { total: data.totalExpenses, team, operating };
+}
+
 export function CeoDashboard() {
   const [monthOffset, setMonthOffset] = useState(0);
-  const { leadManagement, acquisitions, allDeals, isLoading } =
+  const [showExpenseBreakdown, setShowExpenseBreakdown] = useState(false);
+  const { leadManagement, acquisitions, disposition, allDeals, isLoading } =
     useAllOpportunities();
   const pipelinesQuery = usePipelines();
+  const pnlQuery = usePnlData(monthOffset);
+  const trendPnl = usePnlRange(monthOffset - 5, 6);
 
   const stageMap = useMemo(
     () => buildStageMap(pipelinesQuery.data ?? []),
@@ -78,11 +98,23 @@ export function CeoDashboard() {
 
   const { start: monthStart, end: monthEnd } = getMonthRange(monthOffset);
 
-  const [adSpend, setAdSpend] = useCeoInput(monthOffset, "adSpend");
-  const [teamPayment, setTeamPayment] = useCeoInput(
+  const [adSpendOverride, setAdSpendOverride] = useCeoInput(monthOffset, "adSpend");
+  const [teamPaymentOverride, setTeamPaymentOverride] = useCeoInput(
     monthOffset,
     "teamPayment"
   );
+
+  const pnlBreakdown = getExpensesFromPnl(pnlQuery.data);
+  const pnlExpenses = pnlBreakdown.total;
+  const pnlAccounts = pnlQuery.data?.accounts?.filter((a) => a.isExpense) ?? [];
+  const hasPnl = pnlQuery.isSuccess && pnlExpenses > 0;
+  const pnlTeamPayment = pnlBreakdown.team;
+  const pnlNonTeamExpenses = pnlBreakdown.operating;
+
+  const adSpend = hasPnl && adSpendOverride === 0 ? pnlNonTeamExpenses : adSpendOverride;
+  const teamPayment = hasPnl && teamPaymentOverride === 0 ? pnlTeamPayment : teamPaymentOverride;
+  const setAdSpend = setAdSpendOverride;
+  const setTeamPayment = setTeamPaymentOverride;
 
   const kpis = useMemo(() => {
     // Leads for the month (Lead Management created this month)
@@ -90,16 +122,14 @@ export function CeoDashboard() {
       isInMonth(o.createdAt, monthStart, monthEnd)
     );
 
-    // Closed Won this month (across all deal pipelines)
+    // Closed Won this month (Disposition + Archives — use Close Date field)
     const closedWonThisMonth = allDeals.filter((o) => {
-      const name = stageMap[o.pipelineStageId] ?? "";
-      const isWon = CLOSED_WON_PATTERN.test(name) || o.status === "won";
-      if (!isWon) return false;
-      return isInMonth(
-        o.lastStatusChangeAt || o.lastStageChangeAt,
-        monthStart,
-        monthEnd
-      );
+      if (!isClosedWon(o)) return false;
+      const closeDate = getCloseDate(o);
+      const dateStr = closeDate
+        ? closeDate.toISOString()
+        : o.lastStatusChangeAt || o.lastStageChangeAt;
+      return isInMonth(dateStr, monthStart, monthEnd);
     });
     const grossRevenue = closedWonThisMonth.reduce(
       (sum, o) => sum + getDealRevenue(o),
@@ -122,7 +152,7 @@ export function CeoDashboard() {
         CLOSED_LOST_PATTERN.test(name)
       );
     });
-    const falloutThisMonth = allDeals.filter((o) => {
+    const falloutThisMonth = disposition.filter((o) => {
       const name = stageMap[o.pipelineStageId] ?? "";
       const isLost = CLOSED_LOST_PATTERN.test(name) || o.status === "lost";
       if (!isLost) return false;
@@ -153,6 +183,7 @@ export function CeoDashboard() {
   }, [
     leadManagement,
     acquisitions,
+    disposition,
     allDeals,
     stageMap,
     monthStart,
@@ -165,6 +196,7 @@ export function CeoDashboard() {
   const monthlyTrend = useMemo(() => {
     const data: Array<{ label: string; Revenue: number; "Net Revenue": number }> = [];
     for (let i = -5; i <= 0; i++) {
+      const idx = i + 5;
       const adjOffset = monthOffset + i;
       const { start, end } = getMonthRange(adjOffset);
       const label = start.toLocaleDateString("en-US", {
@@ -172,24 +204,31 @@ export function CeoDashboard() {
         year: "2-digit",
       });
       const monthWon = allDeals.filter((o) => {
-        const name = stageMap[o.pipelineStageId] ?? "";
-        const isWon = CLOSED_WON_PATTERN.test(name) || o.status === "won";
-        if (!isWon) return false;
-        return isInMonth(
-          o.lastStatusChangeAt || o.lastStageChangeAt,
-          start,
-          end
-        );
+        if (!isClosedWon(o)) return false;
+        const closeDate = getCloseDate(o);
+        const dateStr = closeDate
+          ? closeDate.toISOString()
+          : o.lastStatusChangeAt || o.lastStageChangeAt;
+        return isInMonth(dateStr, start, end);
       });
       const rev = monthWon.reduce((s, o) => s + getDealRevenue(o), 0);
+
+      const pnlData = trendPnl[idx]?.data;
+      const pnlExp = getExpensesFromPnl(pnlData);
+      const hasPnlForMonth = trendPnl[idx]?.isSuccess && pnlExp.total > 0;
+
       const spendKey = storageKey(adjOffset, "adSpend");
       const payKey = storageKey(adjOffset, "teamPayment");
-      const spend = parseFloat(localStorage.getItem(spendKey) ?? "0");
-      const pay = parseFloat(localStorage.getItem(payKey) ?? "0");
+      const manualSpend = parseFloat(localStorage.getItem(spendKey) ?? "0");
+      const manualPay = parseFloat(localStorage.getItem(payKey) ?? "0");
+
+      const spend = hasPnlForMonth && manualSpend === 0 ? pnlExp.operating : manualSpend;
+      const pay = hasPnlForMonth && manualPay === 0 ? pnlExp.team : manualPay;
+
       data.push({ label, Revenue: rev, "Net Revenue": rev - spend - pay });
     }
     return data;
-  }, [allDeals, stageMap, monthOffset]);
+  }, [allDeals, stageMap, monthOffset, trendPnl]);
 
   if (isLoading) {
     return (
@@ -232,15 +271,49 @@ export function CeoDashboard() {
         </div>
       </div>
 
-      {/* Manual inputs */}
+      {/* Expenses — P&L from QuickBooks + manual overrides */}
       <div className="bg-slate-50 rounded-xl border border-slate-200 p-5">
-        <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
-          Monthly Expenses (editable)
-        </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Monthly Expenses
+            </h3>
+            {hasPnl && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-medium">
+                <BookOpen className="w-3 h-3" />
+                QuickBooks
+              </span>
+            )}
+            {pnlQuery.isLoading && (
+              <RefreshCw className="w-3.5 h-3.5 text-slate-400 animate-spin" />
+            )}
+            {pnlQuery.isError && (
+              <span className="text-[10px] text-amber-600">P&L unavailable — using manual</span>
+            )}
+            {hasPnl && (pnlQuery.data?.pendingTransactions ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-medium">
+                {pnlQuery.data!.pendingTransactions} uncategorized
+              </span>
+            )}
+          </div>
+          {hasPnl && (
+            <button
+              onClick={() => setShowExpenseBreakdown(!showExpenseBreakdown)}
+              className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium"
+            >
+              {showExpenseBreakdown ? "Hide" : "Show"} breakdown
+              {showExpenseBreakdown ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
-              Ad / Marketing Spend
+              Operating Expenses
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">
@@ -250,10 +323,21 @@ export function CeoDashboard() {
                 type="number"
                 value={adSpend || ""}
                 onChange={(e) => setAdSpend(parseFloat(e.target.value) || 0)}
-                placeholder="0"
+                placeholder={hasPnl ? String(pnlNonTeamExpenses) : "0"}
                 className="w-full pl-7 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+            {hasPnl && adSpendOverride === 0 && (
+              <p className="text-[10px] text-emerald-600 mt-1">Auto-filled from P&L (excl. contractors)</p>
+            )}
+            {hasPnl && adSpendOverride > 0 && (
+              <button
+                onClick={() => setAdSpendOverride(0)}
+                className="text-[10px] text-blue-600 hover:text-blue-700 mt-1"
+              >
+                Reset to P&L value ({formatCurrency(pnlNonTeamExpenses)})
+              </button>
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
@@ -267,12 +351,110 @@ export function CeoDashboard() {
                 type="number"
                 value={teamPayment || ""}
                 onChange={(e) => setTeamPayment(parseFloat(e.target.value) || 0)}
-                placeholder="0"
+                placeholder={hasPnl ? String(pnlTeamPayment) : "0"}
                 className="w-full pl-7 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+            {hasPnl && teamPaymentOverride === 0 && pnlTeamPayment > 0 && (
+              <p className="text-[10px] text-emerald-600 mt-1">1099 Contractors + VA from P&L</p>
+            )}
+            {hasPnl && teamPaymentOverride > 0 && pnlTeamPayment > 0 && (
+              <button
+                onClick={() => setTeamPaymentOverride(0)}
+                className="text-[10px] text-blue-600 hover:text-blue-700 mt-1"
+              >
+                Reset to P&L value ({formatCurrency(pnlTeamPayment)})
+              </button>
+            )}
           </div>
+          {hasPnl && (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">
+                P&L Net Income
+              </label>
+              <p className={`text-lg font-bold mt-1 ${(pnlQuery.data?.netIncome ?? 0) >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                {formatCurrency(pnlQuery.data?.netIncome ?? 0)}
+              </p>
+              <p className="text-[10px] text-slate-400">
+                {formatCurrency(pnlQuery.data?.totalIncome ?? 0)} income
+              </p>
+            </div>
+          )}
         </div>
+        {showExpenseBreakdown && hasPnl && (
+          <div className="mt-4 border-t border-slate-200 pt-3 space-y-4">
+            {/* Income accounts */}
+            {(pnlQuery.data?.accounts?.filter((a) => a.isIncome) ?? []).length > 0 && (
+              <>
+                <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Income</p>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-slate-200">
+                      <th className="text-left py-1.5 font-medium">Account</th>
+                      <th className="text-right py-1.5 font-medium">Txns</th>
+                      <th className="text-right py-1.5 font-medium">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(pnlQuery.data?.accounts?.filter((a) => a.isIncome) ?? []).map((acct) => (
+                      <tr key={acct.name} className="border-b border-slate-100">
+                        <td className="py-1.5 text-slate-700">{acct.name}</td>
+                        <td className="py-1.5 text-right text-slate-500">{acct.count}</td>
+                        <td className="py-1.5 text-right font-medium text-emerald-600">
+                          {formatCurrency(acct.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-slate-300">
+                      <td className="py-1.5 font-semibold text-slate-900">Total Income</td>
+                      <td />
+                      <td className="py-1.5 text-right font-semibold text-emerald-600">
+                        {formatCurrency(pnlQuery.data?.totalIncome ?? 0)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </>
+            )}
+            {/* Expense accounts */}
+            {pnlAccounts.length > 0 && (
+              <>
+                <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Expenses</p>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-slate-200">
+                      <th className="text-left py-1.5 font-medium">Account</th>
+                      <th className="text-right py-1.5 font-medium">Txns</th>
+                      <th className="text-right py-1.5 font-medium">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pnlAccounts.map((acct) => (
+                      <tr key={acct.name} className="border-b border-slate-100">
+                        <td className="py-1.5 text-slate-700">{acct.name}</td>
+                        <td className="py-1.5 text-right text-slate-500">{acct.count}</td>
+                        <td className="py-1.5 text-right font-medium text-red-600">
+                          {formatCurrency(acct.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-slate-300">
+                      <td className="py-1.5 font-semibold text-slate-900">Total Expenses</td>
+                      <td />
+                      <td className="py-1.5 text-right font-semibold text-red-600">
+                        {formatCurrency(pnlExpenses)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bold KPIs */}

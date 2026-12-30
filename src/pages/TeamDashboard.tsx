@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { StatCard } from "@/components/StatCard";
 import { useAllOpportunities, usePipelines } from "@/hooks/useGhlData";
-import { formatCurrency, formatPercent } from "@/lib/utils";
+import { formatCurrency, formatPercent, isInMonth } from "@/lib/utils";
 import {
   buildStageMap,
   getDealRevenue,
@@ -62,10 +62,6 @@ function isInRange(dateStr: string, start: Date, end: Date): boolean {
   return d >= start && d < end;
 }
 
-function isInMonth(dateStr: string, start: Date, end: Date): boolean {
-  const d = new Date(dateStr);
-  return d >= start && d < end;
-}
 
 const STAGE_PATTERNS = {
   offerSent: /offer\s*sent/i,

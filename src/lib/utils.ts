@@ -22,6 +22,18 @@ export function formatPercent(value: number): string {
   return `${Math.round(value)}%`;
 }
 
+/** Compare a UTC date string against a local-time month range (handles timezone mismatch for GHL close dates stored as midnight UTC) */
+export function isInMonth(dateStr: string, start: Date, end: Date): boolean {
+  const d = new Date(dateStr);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  const dVal = year * 10000 + month * 100 + day;
+  const sVal = start.getFullYear() * 10000 + start.getMonth() * 100 + start.getDate();
+  const eVal = end.getFullYear() * 10000 + end.getMonth() * 100 + end.getDate();
+  return dVal >= sVal && dVal < eVal;
+}
+
 export function formatDate(date: string | Date): string {
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
