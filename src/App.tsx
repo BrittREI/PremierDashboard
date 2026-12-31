@@ -6,6 +6,7 @@ import { TeamDashboard } from "@/pages/TeamDashboard";
 import { CeoDashboard } from "@/pages/CeoDashboard";
 import { ZipHeatmap } from "@/pages/ZipHeatmap";
 import { ColdCalling } from "@/pages/ColdCalling";
+import { YearToDate } from "@/pages/YearToDate";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,6 +26,7 @@ export default function App() {
             <Route element={<DashboardLayout />}>
               <Route index element={<TeamDashboard />} />
               <Route path="ceo" element={<CeoDashboard />} />
+              <Route path="ytd" element={<YearToDate />} />
               <Route path="zip" element={<ZipHeatmap />} />
               <Route path="cold-calling" element={<ColdCalling />} />
             </Route>
